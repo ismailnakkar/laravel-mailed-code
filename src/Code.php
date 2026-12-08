@@ -38,6 +38,9 @@ final readonly class Code
 
     private const string WHITESPACE = '/\s+/u';
 
+    /** A code once its whitespace is dropped: exactly DIGITS ASCII digits, nothing after them. */
+    private const string SHAPE = '/^[0-9]{' . self::DIGITS . '}$/D';
+
     /**
      * @param  string  $digest  digest() of the context and the code
      * @param  int  $sentAt  Unix timestamp the code was sent at
@@ -70,13 +73,16 @@ final readonly class Code
     }
 
     /**
-     * The verdict on $input, as typed or pasted: every whitespace character is dropped first ("123 456").
+     * The verdict on $input, as typed or pasted: every whitespace character is dropped first ("123 456"). Anything left
+     * that is not DIGITS ASCII digits is wrong unhashed, so input carrying NUL-joined parts never completes a shorter
+     * context into a longer one's.
      *
      * @param  int  $tries  this try included: counted by the caller, atomically, before the check
      */
     public function check(#[SensitiveParameter] string $input, Context $context, int $tries): Verdict
     {
-        $verdict = Verdict::of(hash_equals($this->digest, self::digest($context, self::withoutWhitespace($input))), $tries);
+        $given = self::withoutWhitespace($input);
+        $verdict = Verdict::of(self::isShapedAsCode($given) && hash_equals($this->digest, self::digest($context, $given)), $tries);
 
         return $this->expired() ? Verdict::expired : $verdict;
     }
@@ -107,6 +113,11 @@ final readonly class Code
     private static function currentTime(): int
     {
         return now()->getTimestamp();
+    }
+
+    private static function isShapedAsCode(#[SensitiveParameter] string $given): bool
+    {
+        return preg_match(self::SHAPE, $given) === 1;
     }
 
     /** Unchanged when not valid UTF-8, which /u can't read: such input is simply wrong. */

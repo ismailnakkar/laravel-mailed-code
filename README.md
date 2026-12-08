@@ -28,14 +28,20 @@ On `MailedCode\Code`, each pinned by a test:
 | `CODES_PER_DAY`        | `10`     | Codes sent to one subject (an account, an address) per window: then none until it rolls.      |
 | `CODES_WINDOW_SECONDS` | `86_400` | The window `CODES_PER_DAY` counts over, from the first code in it.                            |
 
-Together they bound the guesses: `MAX_TRIES` × `CODES_PER_DAY`, 50 a day for one subject, against a million codes.
+Together they bound the guesses: `MAX_TRIES` × `CODES_PER_DAY`, 50 per window for one subject, against a million
+codes, as long as each code's tries are counted for its whole life (below). The window is fixed, not rolling: across
+its edge, one 24 hours can take the guesses on two windows' codes, up to twice that (100).
 
 ## Use
 
 A `MailedCode\Context` is what the code is bound to, such as the account's id and the address it went to. A code
-given for another context is wrong. Its parts are strings or ints, hashed in the order given.
+given for another context is wrong. Its parts are strings or ints, hashed in the order given. They are joined by NUL
+bytes, so build them from your own stored values, the same way when you issue and when you check: a part that holds a
+NUL could read as two.
 
 ```php
+use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\RateLimiter;
 use MailedCode\Code;
 use MailedCode\Context;
 use MailedCode\Verdict;
@@ -45,11 +51,12 @@ $context = new Context($user->id, $user->email);
 // Send: count the subject's code first, then issue, mail $issued->plain and store the Code.
 $issued = Code::issue($context);
 $user->notify(new YourCodeMail($issued->plain));
-$store->put(['digest' => $issued->code->digest, 'sent_at' => $issued->code->sentAt, 'tries' => 0]);
+$store->put(['digest' => $issued->code->digest, 'sent_at' => $issued->code->sentAt]);
 
-// Check: count the try first, atomically, then ask.
+// Check: count the try first, atomically, for as long as the code works, then ask.
 $code = new Code($stored['digest'], $stored['sent_at']);
-$verdict = $code->check($request->string('code')->toString(), $context, tries: $triesCountedNow);
+$tries = RateLimiter::hit('code-tries:' . $code->digest, Code::MINUTES * CarbonInterface::SECONDS_PER_MINUTE);
+$verdict = $code->check($request->string('code')->toString(), $context, $tries);
 
 return match ($verdict) {
     Verdict::right                   => $this->confirmed(), // done: drop the code
@@ -61,7 +68,8 @@ return match ($verdict) {
 - `Code::issue(Context): Issued` makes a new code, sent now: `$issued->plain` to mail, `$issued->code` to store.
 - `new Code(string $digest, int $sentAt)` reads one back. `$sentAt` is a Unix timestamp.
 - `$code->check(string $input, Context, int $tries): Verdict` drops every whitespace character from the input first
-  (`123 456`, a pasted line break, a no-break space). Input that is not valid UTF-8 is wrong, never an error.
+  (`123 456`, a pasted line break, a no-break space). Anything left that is not exactly 6 ASCII digits is wrong,
+  never hashed, and still spends its try. Input that is not valid UTF-8 is wrong, never an error.
   `$tries` counts this try: `1` on the first. Less than `1` throws `InvalidArgumentException`.
 - `Verdict::of(bool $right, int $tries): Verdict` is the same table for a check with no `Code`, such as an
   authenticator's code: `right`, `wrong` or `spent`, never `expired`.
@@ -83,7 +91,10 @@ return match ($verdict) {
 Count in a store every request sees at once (the cache's `RateLimiter`, or a row you lock), never in the session: a
 session is read and written whole, so posts sent together, or a replayed cookie, would all read one count.
 
-- Tries, per code: key them by the code's digest, or keep them on its locked row and reset them with each new code.
+- Tries, per code: `RateLimiter::hit()` keyed by the code's digest, so each new code starts at none, as above; or a
+  count on its locked row, reset with each new code. The count must last at least as long as the code: a decay of
+  `Code::MINUTES` × 60 seconds or more. `hit()`'s default decay is 60 seconds, which would let a code take 4 wrong
+  tries a minute, never spent, for its whole life.
 - Codes, per subject: `RateLimiter::attempt($key, Code::CODES_PER_DAY, $send, Code::CODES_WINDOW_SECONDS)`, or a
   count on a locked row.
 

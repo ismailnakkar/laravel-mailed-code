@@ -18,19 +18,34 @@ final class CodeTest extends TestCase
 
     private const string PLAIN = '012345';
 
+    private const string WRONG = '543210';
+
+    /** Draws enough that a constant code, a narrowed range or a missing leading 0 each fail by chance below 1e-22. */
+    private const int DRAWS = 500;
+
+    /** Distinct codes the draws must give at least: 500 from a million repeat 0.12 times on average. */
+    private const int DISTINCT_DRAWS_AT_LEAST = 450;
+
     public function test_an_issued_code_is_six_digits_zero_padded_sent_now_and_digested_for_its_context(): void
     {
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT));
         $context = new Context(42, 'sam@example.test');
 
-        // Enough draws that some start with 0: each must still be six digits.
-        for ($draw = 0; $draw < 500; $draw++) {
-            $issued = Code::issue($context);
+        $issued = Code::issue($context);
+        $this->assertSame(Code::digest($context, $issued->plain), $issued->code->digest);
+        $this->assertSame(self::SENT_AT, $issued->code->sentAt);
 
-            $this->assertMatchesRegularExpression('/^[0-9]{6}$/D', $issued->plain);
-            $this->assertSame(Code::digest($context, $issued->plain), $issued->code->digest);
-            $this->assertSame(self::SENT_AT, $issued->code->sentAt);
+        $draws = [];
+
+        for ($draw = 0; $draw < self::DRAWS; $draw++) {
+            $draws[] = $plain = Code::issue($context)->plain;
+
+            $this->assertMatchesRegularExpression('/^[0-9]{6}$/D', $plain);
         }
+
+        $this->assertGreaterThanOrEqual(self::DISTINCT_DRAWS_AT_LEAST, count(array_unique($draws)));
+        $this->assertNotEmpty(preg_grep('/^0/', $draws), 'Some codes start with 0, padded.');
+        $this->assertNotEmpty(preg_grep('/^[1-9]/', $draws), 'Some codes start with 1 to 9: the whole million is drawn.');
     }
 
     /** @return iterable<string, array{bool, int, Verdict}> */
@@ -53,7 +68,7 @@ final class CodeTest extends TestCase
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT));
 
         $this->assertSame($verdict, Verdict::of($right, $tries));
-        $this->assertSame($verdict, $this->code()->check($right ? self::PLAIN : '543210', $this->context(), $tries));
+        $this->assertSame($verdict, $this->code()->check($right ? self::PLAIN : self::WRONG, $this->context(), $tries));
     }
 
     #[TestWith([0])]
@@ -96,7 +111,7 @@ final class CodeTest extends TestCase
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT + 900));
         $this->assertTrue($code->expired());
         $this->assertSame(Verdict::expired, $code->check(self::PLAIN, $this->context(), 1));
-        $this->assertSame(Verdict::expired, $code->check('543210', $this->context(), 5));
+        $this->assertSame(Verdict::expired, $code->check(self::WRONG, $this->context(), 5));
     }
 
     public function test_resend_in_counts_whole_seconds_rounded_up(): void
@@ -139,6 +154,47 @@ final class CodeTest extends TestCase
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT));
 
         $this->assertSame(Verdict::right, $this->code()->check($input, $this->context(), 1));
+    }
+
+    /** @return iterable<string, array{int, Verdict}> */
+    public static function forgedTries(): iterable
+    {
+        yield 'on try 1' => [1, Verdict::wrong];
+        yield 'on try 5' => [5, Verdict::spent];
+    }
+
+    /**
+     * digest() joins the parts and the code with NUL bytes, so input carrying a longer context's last parts, NUL-joined,
+     * would hash as that context's code: only six digits are ever a code.
+     */
+    #[DataProvider('forgedTries')]
+    public function test_input_carrying_another_contexts_parts_is_wrong_and_spends_its_try(int $tries, Verdict $verdict): void
+    {
+        $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT));
+        $longer = new Context(42, 'sam@example.test', 'confirmed');
+        $code = new Code(Code::digest($longer, self::PLAIN), self::SENT_AT);
+
+        $this->assertSame($verdict, $code->check("confirmed\0" . self::PLAIN, $this->context(), $tries));
+        $this->assertSame(Verdict::right, $code->check(self::PLAIN, $longer, $tries));
+    }
+
+    public function test_input_carrying_another_contexts_parts_is_expired_once_the_code_is(): void
+    {
+        $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT + 900));
+        $code = new Code(Code::digest(new Context(42, 'sam@example.test', 'confirmed'), self::PLAIN), self::SENT_AT);
+
+        $this->assertSame(Verdict::expired, $code->check("confirmed\0" . self::PLAIN, $this->context(), 1));
+    }
+
+    #[TestWith(['01234'])]
+    #[TestWith(['0123456'])]
+    #[TestWith(["\u{FF10}12345"])]
+    public function test_input_that_is_not_six_ascii_digits_is_wrong(string $input): void
+    {
+        $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT));
+        $code = new Code(Code::digest($this->context(), $input), self::SENT_AT);
+
+        $this->assertSame(Verdict::wrong, $code->check($input, $this->context(), 1));
     }
 
     public function test_input_that_is_not_utf8_is_wrong_and_does_not_throw(): void
