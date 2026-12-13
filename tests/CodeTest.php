@@ -101,8 +101,6 @@ final class CodeTest extends TestCase
         $code = $this->code();
 
         $this->assertSame(self::SENT_AT + 900, $code->expiresAt());
-        $this->assertFalse($code->expired(self::SENT_AT + 899));
-        $this->assertTrue($code->expired(self::SENT_AT + 900));
 
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT + 899.999));
         $this->assertFalse($code->expired());
@@ -132,16 +130,6 @@ final class CodeTest extends TestCase
 
         $this->travelTo(Carbon::createFromTimestamp(self::SENT_AT + 3_600));
         $this->assertSame(0, $code->resendIn());
-    }
-
-    public function test_resend_in_takes_the_callers_own_wait_and_time(): void
-    {
-        $code = $this->code();
-
-        $this->assertSame(120, $code->resendIn(120, self::SENT_AT));
-        $this->assertSame(30, $code->resendIn(120, self::SENT_AT + 90));
-        $this->assertSame(0, $code->resendIn(120, self::SENT_AT + 120));
-        $this->assertSame(15, $code->resendIn(now: self::SENT_AT + 45));
     }
 
     #[TestWith([' 012345'])]

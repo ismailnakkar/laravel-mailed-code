@@ -88,9 +88,9 @@ final readonly class Code
     }
 
     /** From expiresAt() on. */
-    public function expired(?int $now = null): bool
+    public function expired(): bool
     {
-        return $this->expiresAt() <= ($now ?? self::currentTime());
+        return $this->expiresAt() <= self::currentTime();
     }
 
     /** Unix timestamp the code stops working at. */
@@ -100,13 +100,11 @@ final readonly class Code
     }
 
     /**
-     * Whole seconds, rounded up, before another code may be sent: 0 once $after seconds have passed since this one.
-     *
-     * @param  int  $after  the wait, RESEND_AFTER_SECONDS unless the caller sets its own
+     * Whole seconds, rounded up, before another code may be sent: 0 once RESEND_AFTER_SECONDS have passed since this one.
      */
-    public function resendIn(int $after = self::RESEND_AFTER_SECONDS, ?int $now = null): int
+    public function resendIn(): int
     {
-        return max(0, $this->sentAt + $after - ($now ?? self::currentTime()));
+        return max(0, $this->sentAt + self::RESEND_AFTER_SECONDS - self::currentTime());
     }
 
     /** The current second, floored: with a whole-second sentAt, a wait left reads rounded up. Follows Laravel's test time. */

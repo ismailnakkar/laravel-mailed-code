@@ -24,7 +24,6 @@
         "laravel/framework": "^13.0"
     },
     "require-dev": {
-        "fakerphp/faker": "^1.24",
         "larastan/larastan": "^3.16",
         "laravel/pint": "^1.27",
         "orchestra/testbench": "^11.0",

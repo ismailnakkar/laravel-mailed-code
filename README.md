@@ -4,8 +4,8 @@ One-time codes mailed to a person: the code, its keyed digest, how long it works
 a person gets a day. Value objects and pure logic only: no service provider, routes, config, storage or translations.
 Your code stores the code and counts its tries and sends; this package decides what they mean.
 
-Stable: from 1.0 it grows only by addition. Its fixed values (below) and its digest are promises: a change to either is
-a major release.
+Stable: from 1.0 a minor only adds; any removal or change is a major release. Its fixed values (below) and its digest
+are promises: a change to either is a major release.
 
 ## Install
 
@@ -49,6 +49,10 @@ use MailedCode\Verdict;
 $context = new Context($user->id, $user->email);
 
 // Send: count the subject's code first, then issue, mail $issued->plain and store the Code.
+if (RateLimiter::increment('codes:' . $user->id, Code::CODES_WINDOW_SECONDS) > Code::CODES_PER_DAY) {
+    return $this->tooManyCodes();
+}
+
 $issued = Code::issue($context);
 $user->notify(new YourCodeMail($issued->plain));
 $store->put(['digest' => $issued->code->digest, 'sent_at' => $issued->code->sentAt]);
@@ -73,11 +77,11 @@ return match ($verdict) {
   `$tries` counts this try: `1` on the first. Less than `1` throws `InvalidArgumentException`.
 - `Verdict::of(bool $right, int $tries): Verdict` is the same table for a check with no `Code`, such as an
   authenticator's code: `right`, `wrong` or `spent`, never `expired`.
-- `$code->expired(?int $now = null)` from `$code->expiresAt()` on (`sentAt` + 15 minutes, to the second).
-- `$code->resendIn(int $after = Code::RESEND_AFTER_SECONDS, ?int $now = null)` is the whole seconds, rounded up,
-  before another code may be sent; 0 once `$after` seconds have passed. Pass your own `$after` for another wait.
+- `$code->expired()` from `$code->expiresAt()` on (`sentAt` + 15 minutes, to the second).
+- `$code->resendIn()` is the whole seconds, rounded up, before another code may be sent; 0 once
+  `Code::RESEND_AFTER_SECONDS` have passed.
 
-`$now` defaults to Laravel's `now()`, so `$this->travel()` in a test moves it.
+Both read Laravel's `now()`, so `$this->travelTo()` in a test moves them.
 
 | Try           | Right code | Wrong code |
 |---------------|------------|------------|
@@ -95,8 +99,9 @@ session is read and written whole, so posts sent together, or a replayed cookie,
   count on its locked row, reset with each new code. The count must last at least as long as the code: a decay of
   `Code::MINUTES` × 60 seconds or more. `hit()`'s default decay is 60 seconds, which would let a code take 4 wrong
   tries a minute, never spent, for its whole life.
-- Codes, per subject: `RateLimiter::attempt($key, Code::CODES_PER_DAY, $send, Code::CODES_WINDOW_SECONDS)`, or a
-  count on a locked row.
+- Codes, per subject: count before `Code::issue()` with
+  `RateLimiter::increment($key, Code::CODES_WINDOW_SECONDS) > Code::CODES_PER_DAY` (refuse when true; the increment
+  is atomic on the redis, memcached and database stores), or a count on a locked row.
 
 ### The digest
 
@@ -117,7 +122,15 @@ mail, compute what you stored: `Code::digest($context, '012345')`, or catch the 
 
 ## Upgrading
 
-Nothing yet: 1.0 is the first release.
+### From 1.0
+
+2.0 takes the arguments out of `resendIn()` and `expired()`. The resend wait is always `Code::RESEND_AFTER_SECONDS`.
+Move a test clock with `$this->travelTo()` instead of passing `$now`. An app that calls both with no arguments only
+requires:
+
+```json
+"ismailnakkar/laravel-mailed-code": "^2.0"
+```
 
 ## Licence
 
