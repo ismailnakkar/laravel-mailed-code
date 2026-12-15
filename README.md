@@ -9,7 +9,7 @@ are promises: a change to either is a major release.
 
 ## Install
 
-Needs PHP 8.4+ and Laravel 13, with `app.key` set: every digest is keyed by it.
+Needs PHP 8.4+ and Laravel 13.10+, with `app.key` set: every digest is keyed by it.
 
 ```bash
 composer require ismailnakkar/laravel-mailed-code
@@ -121,6 +121,10 @@ Nothing to set up beyond `app.key`, which Laravel's test environment usually has
 mail, compute what you stored: `Code::digest($context, '012345')`, or catch the plain code in your notification fake.
 
 ## Upgrading
+
+### From 2.0
+
+Nothing to change in code. 2.1 requires Laravel 13.10 or newer.
 
 ### From 1.0
 
